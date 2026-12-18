@@ -1,1 +1,53 @@
+name: Sync GitHub Release to Firestore app_update
 
+on:
+  release:
+    types: [published]
+
+jobs:
+  sync-firestore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync Release Info & Changelog to Firestore via GAS
+        env:
+          GAS_PUSH_URL: ${{ secrets.GAS_PUSH_URL }}
+          GAS_PUSH_TOKEN: ${{ secrets.GAS_PUSH_TOKEN }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          python3 - << 'PYEOF'
+          import json, os, re, urllib.request
+
+          url = os.environ.get("GAS_PUSH_URL", "").strip()
+          token = os.environ.get("GAS_PUSH_TOKEN", "").strip()
+          tag = os.environ.get("TAG_NAME", "").strip().lstrip("vV")
+          body = os.environ.get("RELEASE_BODY", "").strip()
+
+          if not url or not token:
+              raise SystemExit("ERROR: Set repo secrets GAS_PUSH_URL dan GAS_PUSH_TOKEN di asa-net-releases.")
+
+          m = re.match(r"^(\d+)\.(\d+)\.(\d+)", tag)
+          if not m:
+              raise SystemExit(f"ERROR: Format tag tidak valid (harus vX.Y.Z): {tag}")
+          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+          version_code = major * 100 + minor * 10 + patch
+          version_name = f"{major}.{minor}.{patch}"
+
+          payload = {
+              "action": "sync_app_update",
+              "token": token,
+              "latest_version_code": version_code,
+              "latest_version_name": version_name,
+              "apk_url": "https://github.com/asawebai-cloud/asa-net-releases/releases/latest/download/ASA-NET-latest.apk",
+              "changelog": body if body else f"Pembaruan resmi ASA NET v{version_name}"
+          }
+
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              print("GAS Response:", resp.status, resp.read().decode("utf-8"))
+          PYEOF
